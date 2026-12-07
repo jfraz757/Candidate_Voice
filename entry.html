@@ -13,7 +13,7 @@
        that host, so this opens no new exfiltration path. -->
   <meta http-equiv="Content-Security-Policy" content="
     default-src 'self';
-    script-src 'self' 'unsafe-inline' https://www.clarity.ms https://clarity.ms https://*.clarity.ms https://connect.facebook.net;
+    script-src 'self' 'unsafe-inline' https://www.clarity.ms https://clarity.ms https://*.clarity.ms https://connect.facebook.net https://challenges.cloudflare.com;
     style-src 'self' 'unsafe-inline' https://fonts.googleapis.com;
     font-src 'self' https://fonts.gstatic.com;
     img-src 'self' data: https://www.google.com https://*.gstatic.com https://www.facebook.com https://clarity.ms https://*.clarity.ms;
@@ -21,7 +21,7 @@
     object-src 'none';
     base-uri 'none';
     form-action 'self' https://www.facebook.com;
-    frame-src https://www.facebook.com;
+    frame-src https://www.facebook.com https://challenges.cloudflare.com;
   " />
   <script type="text/javascript">
     (function(c,l,a,r,i,t,y){
@@ -532,6 +532,7 @@
         <input type="email" id="edit-email" placeholder="email@example.com" />
       </div>
 
+      <div class="cf-turnstile" id="turnstile-edit" data-sitekey="0x4AAAAAAGkviwfohdcA5q0w" data-theme="light" data-size="normal" style="margin-bottom:12px;"></div>
       <button class="btn-submit-edit" id="edit-submit-btn" onclick="submitEdit()">SUBMIT UPDATE</button>
     </div>
 
@@ -884,6 +885,12 @@
       return;
     }
 
+    const turnstileToken = document.querySelector("#turnstile-edit [name='cf-turnstile-response']")?.value;
+    if (!turnstileToken) {
+      alert("Please complete the verification check above the Submit button, then try again.");
+      return;
+    }
+
     btn.textContent = "Submitting...";
     btn.disabled    = true;
 
@@ -906,21 +913,22 @@
       review_worst:          document.getElementById("edit-worst").value.trim()  || null,
       date_rejected:         document.getElementById("edit-date-rejected").value || null,
       submitter_email:       document.getElementById("edit-email").value.trim() || null,
-      update_notes:          `Update to review ID ${id}`,
-      status:                "pending"
+      update_notes:          `Update to review ID ${id}`
     };
 
     try {
-      const res = await fetch(`${SUPABASE_URL}/rest/v1/submissions`, {
+      // submit_review verifies the Turnstile token with Cloudflare before inserting
+      // (turnstile_server_check.sql); direct inserts into submissions are closed.
+      const res = await fetch(`${SUPABASE_URL}/rest/v1/rpc/submit_review`, {
         method: "POST",
         headers: {
           apikey: SUPABASE_KEY,
           Authorization: `Bearer ${SUPABASE_KEY}`,
-          "Content-Type": "application/json",
-          Prefer: "return=minimal"
+          "Content-Type": "application/json"
         },
-        body: JSON.stringify(payload)
+        body: JSON.stringify({ turnstile_token: turnstileToken, p: payload })
       });
+      if (window.turnstile) turnstile.reset("#turnstile-edit");
 
       if (!res.ok) {
         let data = {};
@@ -937,6 +945,7 @@
     } catch(e) {
       alert("Submission failed. Please try again.");
       console.error(e);
+      if (window.turnstile) turnstile.reset("#turnstile-edit");
       btn.textContent = "SUBMIT UPDATE";
       btn.disabled    = false;
     }
@@ -961,5 +970,6 @@
     }
   });
 </script>
+<script src="https://challenges.cloudflare.com/turnstile/v0/api.js" async defer></script>
 </body>
 </html>

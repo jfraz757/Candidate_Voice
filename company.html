@@ -585,19 +585,19 @@
     btn.textContent = "Submitting...";
 
     try {
-      const res = await fetch(`${SUPABASE_URL}/rest/v1/company_comments`, {
+      // submit_company_comment verifies the Turnstile token with Cloudflare and forces
+      // status = 'pending' (turnstile_server_check.sql); direct inserts are closed.
+      const res = await fetch(`${SUPABASE_URL}/rest/v1/rpc/submit_company_comment`, {
         method: "POST",
         headers: {
           apikey: SUPABASE_KEY,
           Authorization: `Bearer ${SUPABASE_KEY}`,
-          "Content-Type": "application/json",
-          "Prefer": "return=minimal"
+          "Content-Type": "application/json"
         },
-        body: JSON.stringify({
+        body: JSON.stringify({ turnstile_token: turnstileToken, p: {
           employer_name: companyName,
-          comment_text: text,
-          status: "pending"
-        })
+          comment_text: text
+        }})
       });
 
       if (!res.ok) throw new Error("Submit failed");
