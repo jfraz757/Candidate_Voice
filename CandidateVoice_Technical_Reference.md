@@ -88,8 +88,8 @@ Candidate_Voice/
 │   ├── Logo_w_name.png
 │   └── Logo_w_o_Name.png
 ├── add_referral_column.sql  # One-time migration: had_referral column on submissions + reviews (run July 2026)
-├── atomic_upvote_rpc.sql    # increment_upvotes(bigint) RPC for Me Too (step 1 run 2026-12-07; step 2 REVOKE pending)
-├── restrict_anon_update_reviews.sql  # Column-scoped anon UPDATE grant (applied 2026-11-10; superseded once step 2 above runs)
+├── atomic_upvote_rpc.sql    # increment_upvotes(bigint) RPC for Me Too + REVOKE of anon's upvotes UPDATE (both applied 2026-12-07)
+├── restrict_anon_update_reviews.sql  # Column-scoped anon UPDATE grant (applied 2026-11-10; superseded 2026-12-07 by the REVOKE above)
 ├── CNAME               # candidatevoice.org
 └── .gitignore          # Excludes admin.html
 ```
@@ -228,7 +228,7 @@ select has_column_privilege('anon','public.reviews','upvotes','UPDATE')        a
 
 Even after the column-scope fix, anon could still PATCH `upvotes` to **any** number (`{"upvotes": 999999}`), and the old button sent the client's own `current + 1`, so concurrent clicks lost votes. entry.html's `upvote()` now POSTs to `/rest/v1/rpc/increment_upvotes` with `{"review_id": id}`. The function (`atomic_upvote_rpc.sql`) is `SECURITY DEFINER` with `search_path` pinned to `public`, adds exactly 1 in one UPDATE, and only touches approved rows. **`review_id` is `bigint` because `reviews.id` is an integer**; the first draft took a `uuid` and would have failed every call. Verified 2026-12-07: an id of 0 returns 204 and changes nothing; a text id returns 400 "invalid input syntax for type bigint".
 
-**Pending step 2:** once the new entry.html is live and Me Too works, run `REVOKE UPDATE (upvotes) ON public.reviews FROM anon;` (in the same SQL file), then confirm `has_column_privilege('anon','public.reviews','upvotes','UPDATE')` is false. After that anon has no UPDATE on `reviews` at all, and the "Public patch upvotes" policy can be dropped. The browser-side `localStorage` guard (Section 10, note 8) still only stops casual double-clicks; one-vote-per-person would need a votes table keyed on something server-side.
+**Step 2 applied 2026-12-07:** `REVOKE UPDATE (upvotes) ON public.reviews FROM anon;`. Verified against `id=eq.-1` (matches no rows): an anon PATCH of `upvotes` now returns `401 / 42501`, the same as `review_general`, while the RPC still returns 204. **anon has no UPDATE on `reviews` at all**; the "Public patch upvotes" policy no longer grants anything and can be dropped at leisure. `authenticated` still holds a table-wide UPDATE grant; that is not exploitable while there are no user logins, but revoke it before adding any. The browser-side `localStorage` guard (Section 10, note 8) still only stops casual double-clicks; one-vote-per-person would need a votes table keyed on something server-side.
 
 ### Backups
 
@@ -516,7 +516,7 @@ Bands: Poor < 25% · Fair 25–49% · Good 50–74% · Excellent 75%+
 
 23. **CSP blocked Meta Pixel's long-event fallback; charset was past the 1024-byte window (Oct 2026).** Meta's `fbevents.js` sends each event as an image GET if the URL is under 2048 chars (32KB in FB/IG in-app browsers). Over that limit, non-Chrome browsers use `sendBeacon`, which `connect-src` already allowed, and Chrome falls back to a hidden form POST into a hidden iframe on `www.facebook.com`. `form-action 'self'` and the missing `frame-src` blocked that fallback, so long events from Chrome were silently dropped. Normal PageView and click events were unaffected. Fixed on all 8 CSP pages: `form-action 'self' https://www.facebook.com;` plus `frame-src https://www.facebook.com;`. Because img-src and connect-src already allow that host, this adds no new exfiltration destination. In the same pass, `<meta charset>` moved to the first line of `<head>` on all 8 pages. The CSP comment and meta tag had pushed it 1.3–2.4KB in, which caused the garbled "â€"" in titles during local testing (production was masked by GitHub Pages' charset header). **Rule: anything added at the top of `<head>` goes below `<meta charset>`.** The CSP block is identical across the 8 pages, so edit it in all of them together. **One exception since December 2026:** index.html and company.html also allow `https://challenges.cloudflare.com` in `script-src` and `frame-src` for Turnstile. Keep that addition when syncing the block, and add it to submit.html if Turnstile goes there.
 
-24. **Security pass (December 2026).** Turnstile on the index.html modal and company.html comment form (Section 2); Me Too moved to the `increment_upvotes` RPC (Section 5), with the follow-up REVOKE still to run; copyright updated to 2026 on every page and in `generate-employer-pages.js` (the employer pages pick it up on the next regenerate). Every repo on the PC now has secret-guard `pre-commit`/`pre-push` hooks that refuse commits and pushes containing keys, and Claude Code is blocked from bypassing them. A full-history scan of this repo came back clean.
+24. **Security pass (December 2026).** Turnstile on the index.html modal and company.html comment form (Section 2); Me Too moved to the `increment_upvotes` RPC (Section 5), and anon's direct UPDATE on `reviews` was revoked the same day; copyright updated to 2026 on every page and in `generate-employer-pages.js` (the employer pages pick it up on the next regenerate). Every repo on the PC now has secret-guard `pre-commit`/`pre-push` hooks that refuse commits and pushes containing keys, and Claude Code is blocked from bypassing them. A full-history scan of this repo came back clean.
 
 ---
 

@@ -32,6 +32,7 @@ GRANT EXECUTE ON FUNCTION public.increment_upvotes(bigint) TO anon, authenticate
 
 
 -- ─── STEP 2: run only AFTER the new entry.html is live and Me Too works ───
+-- (Applied 2026-12-07; anon PATCH of upvotes now returns 401 / 42501.)
 -- Removes the direct write the old button relied on. Until this runs, anyone can still
 -- PATCH upvotes to any number straight through the REST API.
 --
