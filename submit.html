@@ -13,7 +13,7 @@
        that host, so this opens no new exfiltration path. -->
   <meta http-equiv="Content-Security-Policy" content="
     default-src 'self';
-    script-src 'self' 'unsafe-inline' https://www.clarity.ms https://clarity.ms https://*.clarity.ms https://connect.facebook.net;
+    script-src 'self' 'unsafe-inline' https://www.clarity.ms https://clarity.ms https://*.clarity.ms https://connect.facebook.net https://challenges.cloudflare.com;
     style-src 'self' 'unsafe-inline' https://fonts.googleapis.com;
     font-src 'self' https://fonts.gstatic.com;
     img-src 'self' data: https://www.google.com https://*.gstatic.com https://www.facebook.com https://clarity.ms https://*.clarity.ms;
@@ -21,7 +21,7 @@
     object-src 'none';
     base-uri 'none';
     form-action 'self' https://www.facebook.com;
-    frame-src https://www.facebook.com;
+    frame-src https://www.facebook.com https://challenges.cloudflare.com;
   " />
   <script type="text/javascript">
     (function(c,l,a,r,i,t,y){
@@ -535,6 +535,7 @@
         <input type="text" id="company_confirm" name="company_confirm" tabindex="-1" autocomplete="off" />
       </div>
 
+      <div class="cf-turnstile" id="turnstile-submit" data-sitekey="0x4AAAAAAGkviwfohdcA5q0w" data-theme="auto" data-size="normal" style="margin-bottom:12px;"></div>
       <div class="form-error" id="form-error"></div>
       <button class="btn-submit" id="submit-btn" onclick="submitReview()">SUBMIT REVIEW</button>
     </div>
@@ -829,6 +830,14 @@
       return;
     }
 
+    const turnstileToken = document.querySelector("#turnstile-submit [name='cf-turnstile-response']")?.value;
+    if (!turnstileToken) {
+      errorBox.textContent = "Please complete the verification check above the Submit button, then try again.";
+      errorBox.classList.add("visible");
+      errorBox.scrollIntoView({ behavior: "smooth", block: "center" });
+      return;
+    }
+
     const btn = document.getElementById("submit-btn");
     btn.textContent = "Submitting...";
     btn.disabled    = true;
@@ -880,6 +889,7 @@
       errorBox.scrollIntoView({ behavior: "smooth", block: "center" });
       console.error(e);
     }
+    if (window.turnstile) turnstile.reset("#turnstile-submit");
 
     btn.textContent = "SUBMIT REVIEW";
     btn.disabled    = false;
@@ -902,5 +912,6 @@
     }
   });
 </script>
+<script src="https://challenges.cloudflare.com/turnstile/v0/api.js" async defer></script>
 </body>
 </html>

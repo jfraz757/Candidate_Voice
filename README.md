@@ -29,7 +29,7 @@ Job seekers submit anonymous reviews of their hiring experiences — what was re
 - **Score breakdown tooltip** — hover the score badge to see exactly how each field contributed
 - **Response time** — calculates and displays days between application and rejection where known
 - **Honeypot bot protection** — on all submission forms
-- **Cloudflare Turnstile** — on the homepage review form and the company comment form
+- **Cloudflare Turnstile** — on every review and comment form
 - **Admin panel** — local-only, password-protected moderation queue with approve/reject/verify workflow
 
 ---
