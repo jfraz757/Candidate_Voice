@@ -66,7 +66,7 @@ Candidate_Voice/
 └── CNAME               # candidatevoice.org
 ```
 
-> **Note:** `admin.html` is excluded from this repository via `.gitignore`. The admin panel is run locally and never deployed publicly.
+> **Note:** `admin.html` is excluded from this repository via `.gitignore`. The admin panel is run locally and never deployed publicly. It holds no key: open it at `http://localhost:8766/admin.html`, served by `admin_server.py`, which adds the service key from the gitignored `.env`. Social media assets live outside the repo, in `CandidateVoice_Marketing`.
 
 ---
 

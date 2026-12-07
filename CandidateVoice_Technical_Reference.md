@@ -35,12 +35,7 @@ The anon key is intentionally public — scoped by RLS policies. It is used in a
 
 **Bot protection (December 2026):** Cloudflare Turnstile (widget "Website forms", Managed mode, site key `0x4AAAAAAGkviwfohdcA5q0w`, shared with thepeoplesledger.net) on every public form: the index.html submit modal (`#turnstile-review`), submit.html (`#turnstile-submit`), and the company.html comment form (`#turnstile-comment`). Those three pages' CSPs add `https://challenges.cloudflare.com` to `script-src` and `frame-src`. **Verified on the server since 2026-12-07:** reviews go through the `submit_review` function and comments through `submit_company_comment` (`turnstile_server_check.sql`). Each confirms the token with Cloudflare's siteverify from inside Postgres (`http` extension; the widget secret is in Supabase Vault as `turnstile_secret_key`), rejects tokens issued for any other site, and inserts only the form's own columns with `status = 'pending'`. anon and authenticated have **no direct INSERT** on `submissions` or `company_comments`, so skipping the page gets a `401 / 42501`. The entry.html edit form also has a widget (`#turnstile-edit`), so all four public forms carry one. Verified end to end with real browser posts (submission #150, comment #3).
 
-**admin.html uses a two-key pattern (local only — never deployed):**
-```
-SUPABASE_KEY      = anon key (above) — no longer used in admin.html as of June 2026
-SUPABASE_ADMIN_KEY = service role key (secret) — stored only in local admin.html, never in the repo
-```
-All fetch calls in admin.html use `SUPABASE_ADMIN_KEY` for both reads and writes. The service role key bypasses RLS entirely. Never put the service role key in any deployed file.
+**admin.html holds no key (since 2026-12-07; local only, never deployed).** `admin_server.py` serves it at `http://localhost:8766/admin.html`, and a fetch wrapper at the top of the page's script sends every `/rest/v1/` call to the launcher with a per-launch `X-Admin-Token`. The launcher checks the token and the Host header, then forwards the call to Supabase with the service key from **`.env`** (`SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`; gitignored). It serves only `admin.html`, `admin_sw.js`, `manifest.json` and image files in `assets/`, so `.env`, `backups/` and the scripts can't be fetched. The old launcher served the whole folder, backups included. It runs at login from the Startup shortcut "CandidateVoice Admin Server" (`pythonw admin_server.py`); `python admin_server.py --open` starts it if needed and opens the page. The service key bypasses RLS entirely. Never put it in any deployed file. Supabase refuses new-style `sb_secret_` keys sent from a browser, which is another reason the key stays in the launcher. The pre-change page is saved as `backups/admin.html.before-launcher-2026-12-07`.
 
 **Gitignoring admin.html is necessary but NOT sufficient.** An earlier version of this document said the service role key was "safe because admin.html is gitignored and runs locally only." That reasoning was wrong and it hid a critical vulnerability until July 2026. Gitignoring stops the key leaking *through the repo*. It does nothing to stop script *executing inside the page*, and "runs locally" is no protection either — the browser rendering admin.html has the key in scope and full network access to Supabase.
 
@@ -90,9 +85,16 @@ Candidate_Voice/
 ├── add_referral_column.sql  # One-time migration: had_referral column on submissions + reviews (run July 2026)
 ├── atomic_upvote_rpc.sql    # increment_upvotes(bigint) RPC for Me Too + REVOKE of anon's upvotes UPDATE (both applied 2026-12-07)
 ├── restrict_anon_update_reviews.sql  # Column-scoped anon UPDATE grant (applied 2026-11-10; superseded 2026-12-07 by the REVOKE above)
+├── turnstile_server_check.sql  # Server-side Turnstile functions + revoked direct inserts (applied 2026-12-07)
+├── admin_server.py     # Local launcher: serves admin.html on localhost:8766 and adds the service key
+├── backup_supabase.py  # Daily DB dump to backups/ (reads .env)
+├── notify_pending.ps1  # Pending-item Windows notifications (reads .env)
+├── backup_to_external.py  # Copies both site folders + CandidateVoice_Marketing to D:\Website_Backups
 ├── CNAME               # candidatevoice.org
-└── .gitignore          # Excludes admin.html
+└── .gitignore          # Excludes admin.html, .env, backups/, admin_sw.js, manifest.json
 ```
+
+Social media images and video (post graphics, the Facebook cover, the 89% reel) are **not** in this repo. They live in `C:\Users\jfraz\CandidateVoice_Marketing\social_media\` (moved 2026-12-07), which `backup_to_external.py` also backs up.
 
 **admin.html is NOT in the repo.** It is gitignored, run locally only, never deployed. It lives at `C:\Users\jfraz\Candidate_Voice\admin.html` on Joe's machine.
 
@@ -232,7 +234,7 @@ Even after the column-scope fix, anon could still PATCH `upvotes` to **any** num
 
 ### Backups
 
-`backup_supabase.py` dumps all three tables to `backups/<timestamp>/` as JSON. It reads `SUPABASE_URL` and the service role key out of admin.html so the key stays in one place; it paginates at 1000 rows because PostgREST truncates silently, and it exits non-zero on a zero-row dump so a scheduled run cannot fail quietly.
+`backup_supabase.py` dumps all three tables to `backups/<timestamp>/` as JSON. It reads `SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY` from `.env` (shared with admin_server.py and notify_pending.ps1); it paginates at 1000 rows because PostgREST truncates silently, and it exits non-zero on a zero-row dump so a scheduled run cannot fail quietly.
 
 Supabase's free tier has **no automatic backups**. Before July 2026 there were none at all — a single bad PATCH (above) would have permanently destroyed the whole moderated corpus. Run it before any schema or RLS change.
 
@@ -242,7 +244,7 @@ The "CandidateVoice DB Backup" scheduled task runs it daily at 08:00 UTC-5, a fi
 
 ### Windows notification on new pending items (Sept 2026)
 
-The "CandidateVoice Pending Alert" scheduled task runs `notify_pending.ps1` every 10 minutes and at logon. It asks Supabase for pending `submissions` (reviews and review edits) and pending `company_comments`, and shows one Windows notification per newly seen item; clicking it opens `http://localhost:8766/admin.html`, or admin.html directly if admin_server.py isn't running. Already-announced IDs are kept in `backups/.notify_pending_state.json`, and errors go to `backups/notify_pending.log`. It reads the service-role key from admin.html, like `backup_supabase.py`. It only runs while you're logged in and doesn't wake the PC. `install_pending_alert.ps1` creates the task (`-Minutes N` changes the interval, `-Uninstall` removes it), and `notify_pending.ps1 -Test` shows a sample notification.
+The "CandidateVoice Pending Alert" scheduled task runs `notify_pending.ps1` every 10 minutes and at logon. It asks Supabase for pending `submissions` (reviews and review edits) and pending `company_comments`, and shows one Windows notification per newly seen item; clicking it opens `http://localhost:8766/admin.html` (the script starts admin_server.py first if it isn't running). Already-announced IDs are kept in `backups/.notify_pending_state.json`, and errors go to `backups/notify_pending.log`. It reads the service key from `.env`, like `backup_supabase.py`, and sends a non-browser User-Agent, because PowerShell's default "Mozilla/5.0" makes Supabase refuse an `sb_secret_` key. It only runs while you're logged in and doesn't wake the PC. `install_pending_alert.ps1` creates the task (`-Minutes N` changes the interval, `-Uninstall` removes it), and `notify_pending.ps1 -Test` shows a sample notification.
 
 It replaced `check_pending_submissions.ps1` (deleted 2026-11-10), which used the anon key. Anon has no SELECT on `submissions`, so that script always counted zero and never fired.
 
@@ -258,7 +260,7 @@ The task launches through `pythonw.exe run_hidden.pyw notify_pending.ps1`, which
 - **"Public insert comments"** — INSERT allowed for anon + authenticated, `with_check = true`. Because the `status` check allows `'approved'`, this let anyone POST an already-approved comment straight onto the live site. **Closed 2026-12-07:** the INSERT grant was revoked from both roles, and company.html goes through `submit_company_comment`, which forces `status = 'pending'`.
 - No anon SELECT on pending/rejected rows, and no anon UPDATE/DELETE policy at all — admin.html approve/reject uses the service role key, which bypasses RLS. Same pattern as `submissions`: **anon could INSERT but not read back** (until December 2026, when inserts moved behind `submit_company_comment` and the INSERT grant was revoked), so the anon insert in company.html uses `Prefer: return=minimal` (do not switch it to `return=representation`, that reintroduces the Section 10 note 16 42501 failure). Do NOT add an anon SELECT policy to expose pending comments — the pending queue is meant to stay admin-only.
 
-**Critical:** admin.html uses the service role key (`SUPABASE_ADMIN_KEY`) for all fetch calls, which bypasses RLS entirely. The RLS policies above govern only what the public anon key can do. If you tighten or change any policy, test the public submission form (anon key path) AND the admin workflow (service role path) separately. A 401 on admin reads almost always means the service role key is wrong or missing in admin.html — not an RLS issue.
+**Critical:** admin.html's calls go through admin_server.py, which uses the service key, and that bypasses RLS entirely. The RLS policies above govern only what the public anon key can do. If you tighten or change any policy, test the public submission form (anon key path) AND the admin workflow (service role path) separately. A 401 on admin reads almost always means the service key in `.env` is wrong or missing, not an RLS issue. A 403 means the page's launcher token is stale: reload the page.
 
 ### Verified policy snapshot — `submissions` (captured June 2026)
 
@@ -394,7 +396,7 @@ No edit/update branching, no second table, no score recalc — comments are one 
 - Four tabs: Worst Offenders (lowest avg score, min 3 reviews), Most Reviewed, Best Experience (highest avg score, min 3 reviews), Ghosting Rate (highest %, min 2 reviews). The min-3 floor on Worst and Best is enforced in the `.filter()` as of July 2026 — before that it was documented but not actually in code (see Section 10, note 19). Ties on avg score break by review count descending on both boards. `scorePill()` always renders the numeric score (`Avg Experience: {n}/100 · {band}`), including at 0 — do not reintroduce the `pct > 0` guard that hid it.
 
 ### admin.html (LOCAL ONLY — NOT IN REPO)
-- Password-protected (hardcoded password in file — reason it's gitignored)
+- Password screen on load. The password is hardcoded in the file and only hides the UI; the real access boundary is that admin_server.py binds to this PC only and requires the per-launch token. That's one reason the file stays gitignored.
 - Tabs: Pending, Approved, Rejected, **Comments** (added June 2026), Stats
 - Pending tab reads from `submissions` where `status = 'pending'`
 - Approved/Rejected tabs read from `reviews`
@@ -403,7 +405,7 @@ No edit/update branching, no second table, no score recalc — comments are one 
 - Reject button: PATCHes submission `status = 'rejected'`
 - Verify toggle: PATCHes `verified = true/false` on `reviews`
 - Stats tab: pulls counts from both tables
-- **All fetch calls use `SUPABASE_ADMIN_KEY` (service role key)** — both reads and writes, comments included. The anon key (`SUPABASE_KEY`) is defined in the file but unused. The service role key bypasses RLS entirely.
+- **All Supabase calls go through admin_server.py** (since 2026-12-07): `SUPABASE_URL` is `""`, so every call is a same-origin `/rest/v1/...`, and the fetch wrapper adds the launcher token. The page holds no anon or service key. The launcher's service key bypasses RLS entirely. The Clearbit website lookup still calls `autocomplete.clearbit.com` directly.
 - **Missing-website lookup (July 2026):** since submit.html's website field is now optional (see above), pending reviews can arrive with no `employer_website`. Pending-tab cards missing it show a "⚠ No Website" badge with a lookup UI — queries Clearbit's autocomplete endpoint (`autocomplete.clearbit.com`, no key required) as-you-type, falls back to a Google search link if no match, and saves the picked/typed value straight to `submissions.employer_website` on select/blur.
 
 ---
@@ -482,15 +484,15 @@ Bands: Poor < 25% · Fair 25–49% · Good 50–74% · Excellent 75%+
 
 9. **cv_entry.html and cv_index.html no longer exist** (confirmed December 2026). Older versions of this document described them as possible legacy variants of entry.html and index.html.
 
-10. **Supabase PATCH to `reviews` returns 200 even when blocked by RLS.** If an admin approve fires and shows success but the review doesn't update on the live site, check that admin.html is using `SUPABASE_ADMIN_KEY` (service role key) on the PATCH call. The service role bypasses RLS entirely — no separate UPDATE policy on `reviews` is needed as of June 2026. If the service role key is correct and PATCHes still silently fail, check the RLS policies on `reviews`.
+10. **Supabase PATCH to `reviews` returns 200 even when blocked by RLS.** If an admin approve fires and shows success but the review doesn't update on the live site, check that the call went through admin_server.py (service key) and returned 2xx. The service role bypasses RLS entirely — no separate UPDATE policy on `reviews` is needed as of June 2026. If the service role key is correct and PATCHes still silently fail, check the RLS policies on `reviews`.
 
-14. **admin.html uses a two-key pattern.** `SUPABASE_KEY` (anon) is defined but unused — kept for reference only. `SUPABASE_ADMIN_KEY` (service role) is used for every fetch call. If admin reads return 401, the service role key is wrong, missing, or the anon key was accidentally used instead. If public submission or Me Too upvote breaks, check that the deployed files still use the anon key — the service role key must never appear in any deployed file or the repo.
+14. **admin.html holds no key (since 2026-12-07).** It used to carry an anon key and the service key in its source; both were removed when admin_server.py became a key-adding launcher (Section 2). If admin reads return 401, the service key in `.env` is wrong or missing; if they return 403, reload the page (the launcher restarted). If public submission or Me Too upvote breaks, check that the deployed files still use the publishable key. The service key must never appear in any deployed file or the repo.
 
 11. **`submissions.status` column default must be `'pending'`**, set via SQL: `ALTER TABLE submissions ALTER COLUMN status SET DEFAULT 'pending'`. The Supabase UI save may not commit this reliably — always verify with `SELECT column_default FROM information_schema.columns WHERE table_name = 'submissions' AND column_name = 'status'`. If edit submissions arrive as `approved` and bypass the Pending queue entirely, this default is the first thing to check.
 
 12. **The admin patch object in admin.html must use `!= null` checks, not truthiness checks.** The original code used `if (s.field_name)` which silently drops valid falsy values. The fixed version uses `if (s.field_name != null)`. Also, the patch object must include all editable fields: `ghosted_status`, `when_ghosted`, `interview_invite`, `interview_rounds`, `salary_disclosed`, `cover_letter_required`, `take_home_assignment`, `essay_responses`, `resume_reentry`, `review_general`, `review_best`, `review_worst`, `date_applied`, `date_rejected`, `employer_name`, `employer_website`, `position_applied`, `industry`.
 
-13. **admin.html must be run via a local server, not opened as a file:// URL.** Chrome blocks fetch calls from `file://` origins. Run `python -m http.server 8080` in Git Bash from the repo root and access admin at `http://localhost:8080/admin.html`.
+13. **admin.html must be opened through admin_server.py, not as a file:// URL** (and not through `python -m http.server`, which has no key to add). Use `http://localhost:8766/admin.html`; `python admin_server.py --open` starts the launcher if the Startup shortcut hasn't.
 
 15. **Employer names on index.html cards link to the employer SEO page, implemented June 2026 using a non-anchor span, NOT a nested `<a>`.** **⚠ UPDATED (later June 2026): the link target and the argument passed both changed — see the correction at the end of this note. The nested-anchor lesson below is still fully valid; only the destination and the slug-vs-name detail are superseded.** The whole card is already an anchor (`<a class="card" href="entry.html?id=...">`). The original attempt wrapped the employer name in its own `<a href="employers/...">`, which produced a nested anchor. Nested anchors are invalid HTML, so the browser parser auto-closed the outer card anchor at the inner one, the card content spilled out of its container, and the grid jumbled. That was the launch-day crash. The working fix does not use a second anchor at all: the name is a `<span class="card-employer card-employer-link" role="link" tabindex="0">` with an `onclick="goToEmployer(event, '${slug}')"` (and an Enter-key `onkeydown`). The `goToEmployer(e, slug)` helper calls `e.preventDefault()` and `e.stopPropagation()` before setting `window.location.href = "employers/" + slug + ".html"`, so clicking the name goes to the employer SEO page and clicking anywhere else on the card still opens `entry.html`. The slug is passed into the handler instead of the raw name, which keeps the inline attribute quote-safe even for names with apostrophes (Macy's, L'Oréal). **The `slugify()` function in index.html must stay byte-for-byte identical to the one in `generate-employer-pages.js`** or the links will point at filenames that do not exist. Do NOT go back to wrapping the name in an `<a>`.
 
@@ -659,7 +661,7 @@ Before editing any file, confirm:
 - [ ] Is `const SUPABASE_KEY` declared only once per script block?
 - [ ] Is admin.html being pushed to GitHub? (It should never be — it's gitignored)
 - [ ] Does the scoring need to change? If so, update the PostgreSQL trigger, not the JavaScript
-- [ ] Does the change affect admin.html fetch calls? All admin fetches must use `SUPABASE_ADMIN_KEY` (service role), not `SUPABASE_KEY` (anon)
+- [ ] Does the change affect admin.html fetch calls? Supabase calls must be relative `/rest/v1/...` URLs so the fetch wrapper routes them through admin_server.py; never add a key to the page
 - [ ] Does the change affect RLS policies? If so, test the anon key path (public submission form, Me Too) AND the service role path (admin approve/reject) separately
 - [ ] Does the change add or modify a field on `reviews`/`submissions`? If so, confirm all three touch it: entry.html's edit modal collects it, admin.html's `approveSubmission()` patch object applies it, and `buildSubmissionCard()` displays it for review before approval. See Section 10, notes 17–18.
 

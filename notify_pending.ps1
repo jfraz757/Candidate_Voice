@@ -9,12 +9,11 @@ Checks both queues the admin panel moderates: `submissions` (new reviews and edi
 `company_comments` (company notes). Each pending item alerts once. The IDs already announced
 are kept in backups/.notify_pending_state.json (backups/ is gitignored); approving or
 rejecting an item drops it from that list. Clicking the notification opens the admin page at
-http://localhost:8766/admin.html if admin_server.py is up, otherwise admin.html directly.
+http://localhost:8766/admin.html; if admin_server.py isn't running, this starts it first.
 
-Reads SUPABASE_URL and the service-role key out of admin.html, same as backup_supabase.py,
-so the key lives in exactly one place on disk. The anon key cannot read pending submissions
-(no anon SELECT policy) -- which is why the old anon-key check_pending_submissions.ps1 was
-replaced by this.
+Reads SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY from .env, like backup_supabase.py and
+admin_server.py. The anon key cannot read pending submissions (no anon SELECT policy) --
+which is why the old anon-key check_pending_submissions.ps1 was replaced by this.
 
 Failures are appended to backups/notify_pending.log; nothing is shown on screen for them.
 
@@ -26,7 +25,7 @@ param([switch]$Test)
 $ErrorActionPreference = 'Stop'
 
 $BaseDir   = $PSScriptRoot
-$AdminFile = Join-Path $BaseDir 'admin.html'
+$EnvFile   = Join-Path $BaseDir '.env'
 $DataDir   = Join-Path $BaseDir 'backups'
 $StateFile = Join-Path $DataDir '.notify_pending_state.json'
 $LogFile   = Join-Path $DataDir 'notify_pending.log'
@@ -40,15 +39,25 @@ function Write-Log($msg) {
     Add-Content -Path $LogFile -Value ("{0}  {1}" -f (Get-Date -Format 'yyyy-MM-dd HH:mm:ss'), $msg) -Encoding utf8
 }
 
-# The taskbar badge and service worker only work over localhost, so prefer the server; fall
-# back to the file so a click still opens something if admin_server.py isn't running.
+function Get-EnvValue($name) {
+    $line = Get-Content -Path $EnvFile -Encoding utf8 | Where-Object { $_ -match "^\s*$name\s*=" } | Select-Object -First 1
+    if ($line) { return ($line -split '=', 2)[1].Trim().Trim('"').Trim("'") }
+}
+
+# The admin page holds no key and only works through admin_server.py, so make sure the
+# launcher is up before pointing a notification at it.
 function Get-LaunchTarget {
     try {
         Invoke-WebRequest -Uri $AdminUrl -Method Head -TimeoutSec 3 -UseBasicParsing | Out-Null
-        return $AdminUrl
     } catch {
-        return ([System.Uri]$AdminFile).AbsoluteUri
+        $pythonw = (Get-Command pythonw -ErrorAction SilentlyContinue).Source
+        if ($pythonw) {
+            Start-Process -FilePath $pythonw -ArgumentList "`"$(Join-Path $BaseDir 'admin_server.py')`"" -WorkingDirectory $BaseDir -WindowStyle Hidden
+        } else {
+            Write-Log 'pythonw not found on PATH; run admin_server.py so the admin page link works'
+        }
     }
+    return $AdminUrl
 }
 
 function Show-Toast($title, $body) {
@@ -80,11 +89,11 @@ try {
         return
     }
 
-    if (-not (Test-Path $AdminFile)) { throw "admin.html not found at $AdminFile" }
-    $html = Get-Content -Path $AdminFile -Raw -Encoding utf8
-    $url = [regex]::Match($html, 'SUPABASE_URL\s*=\s*"([^"]+)"').Groups[1].Value.TrimEnd('/')
-    $key = [regex]::Match($html, 'SUPABASE_ADMIN_KEY\s*=\s*"([^"]+)"').Groups[1].Value
-    if (-not $url -or -not $key) { throw 'Could not parse SUPABASE_URL / SUPABASE_ADMIN_KEY from admin.html' }
+    if (-not (Test-Path $EnvFile)) { throw ".env not found at $EnvFile" }
+    $url = (Get-EnvValue 'SUPABASE_URL')
+    $key = Get-EnvValue 'SUPABASE_SERVICE_ROLE_KEY'
+    if (-not $url -or -not $key) { throw 'Could not read SUPABASE_URL / SUPABASE_SERVICE_ROLE_KEY from .env' }
+    $url = $url.TrimEnd('/')
 
     [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
     $headers = @{ apikey = $key; Authorization = "Bearer $key" }
@@ -92,10 +101,12 @@ try {
     # PowerShell 5.1's Invoke-RestMethod hands back a JSON array as ONE object, so an empty
     # result wrapped in @() becomes a one-item list holding an empty array -- which reads as a
     # nameless pending item. Piping through ForEach-Object unrolls it properly.
-    $subs = @(Invoke-RestMethod -TimeoutSec 30 -Headers $headers `
+    # PowerShell's default User-Agent starts with "Mozilla/5.0", which Supabase treats as a
+    # browser and answers with 401 for an sb_secret_ key.
+    $subs = @(Invoke-RestMethod -TimeoutSec 30 -Headers $headers -UserAgent 'CandidateVoice-notify' `
         -Uri "$url/rest/v1/submissions?status=eq.pending&select=id,employer_name,update_notes&order=created_at.asc" |
         ForEach-Object { $_ })
-    $comments = @(Invoke-RestMethod -TimeoutSec 30 -Headers $headers `
+    $comments = @(Invoke-RestMethod -TimeoutSec 30 -Headers $headers -UserAgent 'CandidateVoice-notify' `
         -Uri "$url/rest/v1/company_comments?status=eq.pending&select=id,employer_name&order=created_at.asc" |
         ForEach-Object { $_ })
 

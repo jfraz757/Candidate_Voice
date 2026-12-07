@@ -1,86 +1,190 @@
 """
-Minimal local-only static file server for admin.html and its assets, so it can be
-accessed at http://localhost:8766/admin.html instead of a raw file:// path.
+Local launcher for the CandidateVoice admin page, at http://localhost:8766/admin.html.
 
-This exists because the taskbar badge feature (navigator.setAppBadge) and the service
-worker it depends on both require a "secure context" -- https:// or localhost -- and
-explicitly do NOT work over file://. Binds to 127.0.0.1 only, never exposed externally.
+admin.html holds no Supabase key. This server serves it (and only the few files the page
+and its installed-app shell need), and forwards the page's /rest/v1/ calls to Supabase,
+adding the secret key from .env on the way out. The key never reaches the browser.
+Supabase also refuses new-style sb_secret_ keys from browsers, so this is the only way
+the page can use one.
 
-Meant to run persistently (e.g. via Task Scheduler at login) so admin.html is always
-reachable without the user needing to manually start anything.
+    pythonw admin_server.py          # what the Startup shortcut runs at login (no window)
+    python admin_server.py --open    # start if needed and open the admin page
+
+Runs until logoff. The taskbar badge and service worker need a localhost origin, so the
+address stays localhost:8766 (the installed "CandidateVoice Admin" app points there).
+
+Each launch makes a random token that is written into the served page and required on
+every forwarded call. Other websites open in the same browser can send requests to
+localhost but cannot read the page, so they never learn the token. The Host check blocks
+DNS-rebinding tricks that would otherwise let a website pose as localhost.
 """
 
-from http.server import ThreadingHTTPServer, SimpleHTTPRequestHandler
+import http.server
+import mimetypes
+import secrets
+import socket
+import sys
+import urllib.error
+import urllib.request
+import webbrowser
 from pathlib import Path
 
 BASE_DIR = Path(__file__).parent
-PORT = 8766
+ENV_FILE = BASE_DIR / ".env"
+PROJECT_REF = "lawteswyjpkovzagnshn"
 
-# Binding to 127.0.0.1 stops remote machines connecting, but it does NOT stop a web page
-# you happen to be visiting from making requests to this port -- the browser is on this
-# machine, so localhost resolves fine from its perspective. That is DNS rebinding: an
-# attacker's page points a hostname it controls at 127.0.0.1, the browser sends the request
-# here with Host: attacker.tld, and a server that ignores Host serves it happily.
-#
-# This directory contains admin.html, which holds the service role key. So the whole
-# database is one unguarded GET away. Same-origin policy is not a defense here: with a
-# rebound hostname the browser believes it IS the same origin, so it will read the response.
-#
-# Only these Host values are legitimate for a loopback-only server. A rebound request
-# carries the attacker's hostname instead and gets rejected before any file is read.
-ALLOWED_HOSTS = {
-    f"localhost:{PORT}",
-    f"127.0.0.1:{PORT}",
-    f"[::1]:{PORT}",
-    # Bare forms, in case a client omits the port.
-    "localhost",
-    "127.0.0.1",
-    "[::1]",
-}
+HOST, PORT = "127.0.0.1", 8766
+ADMIN_URL = f"http://localhost:{PORT}/admin.html"
+ALLOWED_HOSTS = {f"localhost:{PORT}", f"127.0.0.1:{PORT}", "localhost", "127.0.0.1"}
+# The only files served. Everything else (backups/, .env, scripts) is never reachable.
+STATIC = {"/admin_sw.js": "admin_sw.js", "/manifest.json": "manifest.json"}
+ASSET_TYPES = {".png", ".ico", ".svg", ".jpg", ".jpeg", ".webp"}
+FORWARD_HEADERS = ("Content-Type", "Prefer", "Accept", "Range")
+RETURN_HEADERS = ("Content-Type", "Content-Range", "Preference-Applied")
 
 
-class Handler(SimpleHTTPRequestHandler):
-    def __init__(self, *args, **kwargs):
-        super().__init__(*args, directory=str(BASE_DIR), **kwargs)
+def read_env():
+    values = {}
+    if ENV_FILE.exists():
+        for line in ENV_FILE.read_text(encoding="utf-8").splitlines():
+            line = line.strip()
+            if line and not line.startswith("#") and "=" in line:
+                k, v = line.split("=", 1)
+                values.setdefault(k.strip(), v.strip().strip('"').strip("'"))
+    url = values.get("SUPABASE_URL", "").rstrip("/")
+    key = values.get("SUPABASE_SERVICE_ROLE_KEY", "")
+    if not url or not key:
+        sys.exit(f"SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY must be set in {ENV_FILE}")
+    if PROJECT_REF not in url:
+        sys.exit(f"Refusing to run: SUPABASE_URL is not the CandidateVoice project ({url})")
+    return url, key
 
-    def _host_ok(self):
-        """Reject anything whose Host header is not a loopback name (DNS rebinding guard)."""
-        host = (self.headers.get("Host") or "").strip().lower()
-        if host in ALLOWED_HOSTS:
-            return True
-        self.send_error(421, "Misdirected Request")  # 421 is the correct code for a bad Host
-        return False
 
-    # Every verb must be gated, not just GET -- HEAD leaks existence and size, and a future
-    # handler added without this check would silently reopen the hole.
+TOKEN = secrets.token_urlsafe(32)
+SUPABASE_URL, SECRET_KEY = read_env()
+
+
+class Handler(http.server.BaseHTTPRequestHandler):
+    def _allowed(self):
+        if (self.headers.get("Host") or "").strip().lower() not in ALLOWED_HOSTS:
+            self.send_error(421, "Misdirected Request")
+            return False
+        return True
+
+    def _send(self, status, body, content_type, extra=()):
+        self.send_response(status)
+        self.send_header("Content-Type", content_type)
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("X-Frame-Options", "DENY")
+        for k, v in extra:
+            self.send_header(k, v)
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
     def do_GET(self):
-        if self._host_ok():
-            super().do_GET()
+        if not self._allowed():
+            return
+        path = self.path.split("?", 1)[0]
+        if path.startswith("/rest/v1/"):
+            self._proxy()
+        elif path in ("/", "/admin"):
+            self._send(302, b"", "text/plain", [("Location", "/admin.html")])
+        elif path == "/admin.html":
+            html = (BASE_DIR / "admin.html").read_text(encoding="utf-8")
+            self._send(200, html.replace("__ADMIN_TOKEN__", TOKEN).encode("utf-8"), "text/html; charset=utf-8")
+        elif path in STATIC:
+            name = STATIC[path]
+            ctype = "application/javascript" if name.endswith(".js") else "application/manifest+json"
+            self._send(200, (BASE_DIR / name).read_bytes(), ctype)
+        elif path.startswith("/assets/"):
+            target = (BASE_DIR / path.lstrip("/")).resolve()
+            assets = (BASE_DIR / "assets").resolve()
+            if target.parent == assets and target.suffix.lower() in ASSET_TYPES and target.is_file():
+                self._send(200, target.read_bytes(), mimetypes.guess_type(target.name)[0] or "application/octet-stream")
+            else:
+                self.send_error(404)
+        else:
+            self.send_error(404)
 
     def do_HEAD(self):
-        if self._host_ok():
-            super().do_HEAD()
+        # notify_pending.ps1 probes the page with HEAD before pointing a notification at it.
+        if self._allowed():
+            self._send(200 if self.path.split("?", 1)[0] == "/admin.html" else 404, b"", "text/html")
 
-    def end_headers(self):
-        # Nothing served from here should ever be cached by, or embedded in, anything else.
-        self.send_header("X-Frame-Options", "DENY")
-        self.send_header("X-Content-Type-Options", "nosniff")
+    def do_POST(self):
+        if self._allowed():
+            self._proxy()
+
+    do_PATCH = do_DELETE = do_POST
+
+    def _proxy(self):
+        if not self.path.startswith("/rest/v1/"):
+            self.send_error(404)
+            return
+        if not secrets.compare_digest(self.headers.get("X-Admin-Token", ""), TOKEN):
+            self.send_error(403, "Missing or stale admin token -- reload the page")
+            return
+
+        length = int(self.headers.get("Content-Length") or 0)
+        body = self.rfile.read(length) if length else None
+        # Only these headers go upstream. Forwarding the browser's User-Agent or Origin
+        # would make Supabase treat the call as a browser and refuse an sb_secret_ key.
+        headers = {"apikey": SECRET_KEY, "Authorization": f"Bearer {SECRET_KEY}"}
+        headers.update({h: self.headers[h] for h in FORWARD_HEADERS if self.headers.get(h)})
+        req = urllib.request.Request(SUPABASE_URL + self.path, data=body, headers=headers, method=self.command)
+        try:
+            with urllib.request.urlopen(req, timeout=60) as r:
+                status, resp_headers, data = r.status, r.headers, r.read()
+        except urllib.error.HTTPError as e:
+            status, resp_headers, data = e.code, e.headers, e.read()
+        except urllib.error.URLError as e:
+            self.send_error(502, f"Could not reach Supabase: {e.reason}")
+            return
+
+        self.send_response(status)
+        for h in RETURN_HEADERS:
+            if resp_headers.get(h):
+                self.send_header(h, resp_headers[h])
         self.send_header("Cache-Control", "no-store")
-        super().end_headers()
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
 
-    def log_message(self, format, *args):
-        pass  # keep stdout quiet
+    def log_message(self, fmt, *args):
+        pass  # pythonw has no console; request paths also carry employer names
 
 
-def run():
-    # ThreadingHTTPServer, not plain HTTPServer -- the single-threaded version can get
-    # stuck handling one connection (e.g. a lingering keep-alive) and block every other
-    # request until it times out. Confirmed 2026-07-25: this caused the server to stop
-    # responding entirely shortly after the first successful requests.
-    httpd = ThreadingHTTPServer(("127.0.0.1", PORT), Handler)
-    print(f"Serving {BASE_DIR} on http://localhost:{PORT}")
-    httpd.serve_forever()
+class Server(http.server.ThreadingHTTPServer):
+    allow_reuse_address = False  # on Windows, reuse would let a second copy share the port
+    daemon_threads = True
+
+    def server_bind(self):
+        if hasattr(socket, "SO_EXCLUSIVEADDRUSE"):
+            self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+        super().server_bind()
+
+
+def main():
+    open_browser = "--open" in sys.argv
+    try:
+        server = Server((HOST, PORT), Handler)
+    except OSError:
+        # Already running: just show the page if asked.
+        if open_browser:
+            webbrowser.open(ADMIN_URL)
+        return
+    print(f"CandidateVoice admin: {ADMIN_URL}  (Ctrl+C to stop)")
+    if open_browser:
+        webbrowser.open(ADMIN_URL)
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        server.server_close()
 
 
 if __name__ == "__main__":
-    run()
+    main()

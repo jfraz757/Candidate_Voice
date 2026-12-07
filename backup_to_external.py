@@ -10,10 +10,13 @@ WHY THIS EXISTS
 GitHub already holds every tracked file, so this is not about the code. It is about the
 files deliberately excluded from both repos, which exist on exactly one disk:
 
-  * admin.html          -- both projects. Gitignored because it holds the service role key.
-                           It also holds the July 2026 XSS fix, which therefore lives in no
-                           repository. Nothing warns you if an older copy overwrites it.
-  * .env                -- Anthropic, SerpApi and Supabase keys.
+  * admin.html          -- both projects. Gitignored; since December 2026 it holds no key
+                           (admin_server.py adds it), but it holds the July 2026 XSS fix and
+                           the moderation UI, which live in no repository. Nothing warns you
+                           if an older copy overwrites it.
+  * .env                -- both projects: Supabase service keys, plus Anthropic and SerpApi
+                           for The Peoples Ledger.
+  * CandidateVoice_Marketing -- social media images and video kept outside the site repo.
   * data/               -- The Peoples Ledger, ~700 MB of scraped CSVs, caches and
                            checkpoints. Rebuilding it costs paid SerpApi calls.
   * backups/            -- the Supabase JSON dumps. Until now the database backup and the
@@ -45,6 +48,8 @@ DEST_ROOT = Path(r"D:\Website_Backups")
 SOURCES = [
     Path(r"C:\Users\jfraz\Candidate_Voice"),
     Path(r"C:\Users\jfraz\The_Peoples_Ledger"),
+    # Social media images and video, moved out of the Candidate_Voice repo 2026-12-07.
+    Path(r"C:\Users\jfraz\CandidateVoice_Marketing"),
 ]
 
 # robocopy returns a bitmask, not a plain status. 0=nothing to do, 1=copied, 2=extra files
@@ -112,6 +117,7 @@ def main():
     print("\nUntracked-file check (these exist in no repository):")
     critical = [
         DEST_ROOT / "repos" / "Candidate_Voice" / "admin.html",
+        DEST_ROOT / "repos" / "Candidate_Voice" / ".env",
         DEST_ROOT / "repos" / "The_Peoples_Ledger" / "admin.html",
         DEST_ROOT / "repos" / "The_Peoples_Ledger" / ".env",
     ]

@@ -2,6 +2,12 @@ admin.html
 .env
 *.env
 
+# Local admin app shell (served only by admin_server.py, never deployed)
+admin_sw.js
+manifest.json
+
+__pycache__/
+
 # Database backups. These contain the full pending moderation queue and submitter
 # email addresses (PII) -- they must never be committed. backup_supabase.py writes here.
 backups/
