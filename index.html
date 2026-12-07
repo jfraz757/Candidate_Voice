@@ -13,7 +13,7 @@
        that host, so this opens no new exfiltration path. -->
   <meta http-equiv="Content-Security-Policy" content="
     default-src 'self';
-    script-src 'self' 'unsafe-inline' https://www.clarity.ms https://clarity.ms https://*.clarity.ms https://connect.facebook.net;
+    script-src 'self' 'unsafe-inline' https://www.clarity.ms https://clarity.ms https://*.clarity.ms https://connect.facebook.net https://challenges.cloudflare.com;
     style-src 'self' 'unsafe-inline' https://fonts.googleapis.com;
     font-src 'self' https://fonts.gstatic.com;
     img-src 'self' data: https://www.google.com https://*.gstatic.com https://www.facebook.com https://clarity.ms https://*.clarity.ms;
@@ -21,7 +21,7 @@
     object-src 'none';
     base-uri 'none';
     form-action 'self' https://www.facebook.com;
-    frame-src https://www.facebook.com;
+    frame-src https://www.facebook.com https://challenges.cloudflare.com;
   " />
   <script type="text/javascript">
     (function(c,l,a,r,i,t,y){
@@ -1164,6 +1164,7 @@
         <input type="text" id="sub_company_confirm" name="sub_company_confirm" tabindex="-1" autocomplete="off" />
       </div>
 
+      <div class="cf-turnstile" id="turnstile-review" data-sitekey="YOUR_TURNSTILE_SITE_KEY" data-theme="dark" data-size="normal" style="margin-bottom:12px;"></div>
       <button class="btn-submit-form" onclick="submitReview()">SUBMIT REVIEW</button>
     </div>
 
@@ -1177,7 +1178,7 @@
 
 <!-- ─── Footer ────────────────────────────────────────────── -->
 <footer>
-  &copy; 2025 CandidateVoice.org &nbsp;|&nbsp;
+  &copy; 2026 CandidateVoice.org &nbsp;|&nbsp;
   <a href="employers/">All Employers</a> &nbsp;|&nbsp;
   <a href="about">About</a> &nbsp;|&nbsp;
   <a href="terms">Community Guidelines</a> &nbsp;|&nbsp; <a href="tos">Terms of Service</a> &nbsp;|&nbsp;
@@ -1753,6 +1754,13 @@
       alert("Please fill in the required fields: Employer Name and Outcome.");
       return;
     }
+
+    const turnstileToken = document.querySelector("#turnstile-review [name='cf-turnstile-response']")?.value;
+    if (!turnstileToken) {
+      alert("Please complete the verification check before submitting.");
+      return;
+    }
+
     const btn = document.querySelector(".btn-submit-form");
     btn.textContent = "Submitting...";
     btn.disabled = true;
@@ -1790,8 +1798,10 @@
       document.getElementById("modal-form").style.display = "none";
       document.getElementById("form-success").classList.add("visible");
       if (typeof fbq === "function") fbq("track", "Lead");
+      if (window.turnstile) turnstile.reset("#turnstile-review");
     } catch(e) {
       alert("Submission failed. Please try again.");
+      if (window.turnstile) turnstile.reset("#turnstile-review");
     }
     btn.textContent = "SUBMIT REVIEW";
     btn.disabled = false;
@@ -1858,5 +1868,6 @@
   });
 
 </script>
+<script src="https://challenges.cloudflare.com/turnstile/v0/api.js" async defer></script>
 </body>
 </html>

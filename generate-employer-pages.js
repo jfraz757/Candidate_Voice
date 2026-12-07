@@ -353,7 +353,7 @@ ${body}
 </div>
 
 <footer class="footer">
-  © 2025 CandidateVoice.org &nbsp;|&nbsp;
+  © 2026 CandidateVoice.org &nbsp;|&nbsp;
   <a href="${SITE_URL}/employers/">All Employers</a> &nbsp;|&nbsp;
   <a href="${SITE_URL}/about">About</a> &nbsp;|&nbsp;
   <a href="${SITE_URL}/terms">Community Guidelines</a>

@@ -13,7 +13,7 @@
        that host, so this opens no new exfiltration path. -->
   <meta http-equiv="Content-Security-Policy" content="
     default-src 'self';
-    script-src 'self' 'unsafe-inline' https://www.clarity.ms https://clarity.ms https://*.clarity.ms https://connect.facebook.net;
+    script-src 'self' 'unsafe-inline' https://www.clarity.ms https://clarity.ms https://*.clarity.ms https://connect.facebook.net https://challenges.cloudflare.com;
     style-src 'self' 'unsafe-inline' https://fonts.googleapis.com;
     font-src 'self' https://fonts.gstatic.com;
     img-src 'self' data: https://www.google.com https://*.gstatic.com https://www.facebook.com https://clarity.ms https://*.clarity.ms;
@@ -21,7 +21,7 @@
     object-src 'none';
     base-uri 'none';
     form-action 'self' https://www.facebook.com;
-    frame-src https://www.facebook.com;
+    frame-src https://www.facebook.com https://challenges.cloudflare.com;
   " />
   <script type="text/javascript">
     (function(c,l,a,r,i,t,y){
@@ -289,6 +289,7 @@
           placeholder="Share general context about this employer (culture, hiring patterns, anything not specific to a single application)..."
           oninput="updateCommentCharCount()"></textarea>
         <input type="text" id="comment_confirm" name="comment_confirm" class="comment-honeypot" tabindex="-1" autocomplete="off" />
+        <div class="cf-turnstile" id="turnstile-comment" data-sitekey="YOUR_TURNSTILE_SITE_KEY" data-theme="light" data-size="normal" style="margin-top:8px;"></div>
         <div class="comment-form-actions">
           <span id="comment-char-count" class="comment-char-count">0 / 1000</span>
           <button type="button" id="comment-submit-btn" class="comment-submit-btn" onclick="submitComment()">Submit for review</button>
@@ -300,7 +301,7 @@
 </div>
 
 <footer>
-  &copy; 2025 CandidateVoice.org &nbsp;|&nbsp;
+  &copy; 2026 CandidateVoice.org &nbsp;|&nbsp;
   <a href="employers/">All Employers</a> &nbsp;|&nbsp;
   <a href="about">About</a> &nbsp;|&nbsp;
   <a href="terms">Community Guidelines</a>
@@ -573,6 +574,13 @@
       return;
     }
 
+    const turnstileToken = document.querySelector("#turnstile-comment [name='cf-turnstile-response']")?.value;
+    if (!turnstileToken) {
+      statusEl.textContent = "Please complete the verification check before submitting.";
+      statusEl.className = "comment-status-msg error";
+      return;
+    }
+
     btn.disabled = true;
     btn.textContent = "Submitting...";
 
@@ -598,12 +606,14 @@
       statusEl.className = "comment-status-msg success";
       textEl.value = "";
       updateCommentCharCount();
+      if (window.turnstile) turnstile.reset("#turnstile-comment");
       setTimeout(() => { toggleCommentForm(); statusEl.textContent = ""; }, 3000);
 
     } catch (e) {
       statusEl.textContent = "Something went wrong. Please try again.";
       statusEl.className = "comment-status-msg error";
       console.error(e);
+      if (window.turnstile) turnstile.reset("#turnstile-comment");
     } finally {
       btn.disabled = false;
       btn.textContent = "Submit for review";
@@ -633,5 +643,6 @@
     filterByPosition("");
   }
 </script>
+<script src="https://challenges.cloudflare.com/turnstile/v0/api.js" async defer></script>
 </body>
 </html>
