@@ -409,7 +409,7 @@
 
   function buildRow(c, i) {
     const favicon = c.website
-      ? `<img class="row-favicon" src="https://www.google.com/s2/favicons?domain=${encodeURIComponent(c.website)}&sz=64" onerror="this.style.display='none'" />`
+      ? `<img class="row-favicon" src="https://www.google.com/s2/favicons?domain=${encodeURIComponent(c.website)}&sz=64" loading="lazy" decoding="async" onerror="this.style.display='none'" />`
       : `<div style="width:36px;"></div>`;
 
     const websiteStr = c.website
@@ -478,13 +478,24 @@
     render();
   }
 
+  // PostgREST returns at most 1,000 rows per request, so read in pages until a short page.
+  // This used to ask for one page of 1,000, so rankings would have quietly ignored older reviews.
+  async function fetchAllRows(query) {
+    const rows = [];
+    for (let offset = 0; ; offset += 1000) {
+      const res = await fetch(`${SUPABASE_URL}/rest/v1/${query}&order=id.asc&limit=1000&offset=${offset}`, {
+        headers: { apikey: SUPABASE_KEY, Authorization: `Bearer ${SUPABASE_KEY}` }
+      });
+      if (!res.ok) throw new Error("Supabase returned " + res.status);
+      const page = await res.json();
+      rows.push(...page);
+      if (page.length < 1000) return rows;
+    }
+  }
+
   async function load() {
     try {
-      const res = await fetch(
-        `${SUPABASE_URL}/rest/v1/reviews?select=*&status=eq.approved&order=created_at.desc&limit=1000`,
-        { headers: { apikey: SUPABASE_KEY, Authorization: `Bearer ${SUPABASE_KEY}` } }
-      );
-      allReviews = await res.json();
+      allReviews = await fetchAllRows("reviews?select=*&status=eq.approved");
       render();
     } catch(e) {
       document.getElementById("board-list").innerHTML =

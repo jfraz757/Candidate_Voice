@@ -1318,7 +1318,7 @@
 
   function buildCard(r) {
     const favicon = r.employer_website
-      ? `<img class="card-favicon" src="https://www.google.com/s2/favicons?domain=${encodeURIComponent(r.employer_website)}&sz=64" onerror="this.style.display='none'" />`
+      ? `<img class="card-favicon" src="https://www.google.com/s2/favicons?domain=${encodeURIComponent(r.employer_website)}&sz=64" loading="lazy" decoding="async" onerror="this.style.display='none'" />`
       : "";
     const review = r.review_general
       ? `<div class="card-review">${esc(r.review_general)}</div>` : "";
@@ -1447,12 +1447,24 @@
   let allEmployers = [];
   let acHighlight  = -1;
 
-  async function loadEmployers() {
-    try {
-      const res  = await fetch(`${SUPABASE_URL}/rest/v1/reviews?select=employer_name,employer_website&status=eq.approved`, {
+  // PostgREST returns at most 1,000 rows per request, so read in pages until a short page.
+  // Without this, everything past the first 1,000 reviews silently drops out.
+  async function fetchAllRows(query) {
+    const rows = [];
+    for (let offset = 0; ; offset += 1000) {
+      const res = await fetch(`${SUPABASE_URL}/rest/v1/${query}&order=id.asc&limit=1000&offset=${offset}`, {
         headers: { apikey: SUPABASE_KEY, Authorization: `Bearer ${SUPABASE_KEY}` }
       });
-      const data = await res.json();
+      if (!res.ok) throw new Error("Supabase returned " + res.status);
+      const page = await res.json();
+      rows.push(...page);
+      if (page.length < 1000) return rows;
+    }
+  }
+
+  async function loadEmployers() {
+    try {
+      const data = await fetchAllRows("reviews?select=employer_name,employer_website&status=eq.approved");
       const map  = {};
       data.forEach(r => {
         const key = r.employer_name.toLowerCase();
@@ -1810,11 +1822,7 @@
 
   async function loadIndustryPills() {
     try {
-      const res  = await fetch(
-        `${SUPABASE_URL}/rest/v1/reviews?select=industry&status=eq.approved&industry=not.is.null`,
-        { headers: { apikey: SUPABASE_KEY, Authorization: `Bearer ${SUPABASE_KEY}` } }
-      );
-      const data = await res.json();
+      const data = await fetchAllRows("reviews?select=industry&status=eq.approved&industry=not.is.null");
 
       // Count reviews per industry, sort by count desc
       const counts = {};
