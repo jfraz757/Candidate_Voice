@@ -29,6 +29,7 @@ Job seekers submit anonymous reviews of their hiring experiences — what was re
 - **Score breakdown tooltip** — hover the score badge to see exactly how each field contributed
 - **Response time** — calculates and displays days between application and rejection where known
 - **Honeypot bot protection** — on all submission forms
+- **Cloudflare Turnstile** — on the homepage review form and the company comment form
 - **Admin panel** — local-only, password-protected moderation queue with approve/reject/verify workflow
 
 ---
@@ -71,7 +72,7 @@ Candidate_Voice/
 
 ## Database Schema (Supabase)
 
-Two tables: `reviews` (public-facing, approved records) and `submissions` (holding queue, never public).
+Three tables: `reviews` (public-facing, approved records), `submissions` (holding queue, never public), and `company_comments` (moderated discussion on company pages).
 
 **Key columns on `reviews`:**
 
@@ -144,19 +145,24 @@ The site deploys automatically to GitHub Pages on every push to `main`. Cloudfla
 To deploy:
 
 ```bash
-git add .
+git add index.html entry.html     # stage files by name; never `git add .`
 git commit -m "Your message"
 git push
 ```
+
+Every commit and push is scanned by the local secret-guard hooks; a blocked commit means a key is in the change, so remove it rather than bypassing the hook.
 
 ---
 
 ## Security Notes
 
-- The Supabase anon key is intentionally public — it is designed to be exposed in client-side code and is scoped appropriately via Row Level Security on the `reviews` table
-- The `submissions` table has RLS disabled; security is handled by the admin moderation queue
+- The Supabase publishable key is intentionally public — it is designed to be exposed in client-side code and is scoped by Row Level Security policies and column-level grants
+- The `submissions` table has RLS enabled: anyone can insert, but only the admin (service role) can read the queue
+- "Me Too" upvotes go through a server-side function that adds exactly one per call; the public key cannot set vote counts directly
 - `admin.html` is excluded from the repo and never deployed
-- Honeypot fields on all submission forms provide basic bot protection
+- Every deployed page has a Content-Security-Policy limiting where scripts, images and data can load from
+- Cloudflare Turnstile and honeypot fields provide bot protection on the submission forms (Turnstile is checked in the browser only)
+- Local secret-guard git hooks block any commit or push that contains a key
 - Cloudflare Proxied mode provides additional DDoS and bot mitigation at the DNS layer
 
 ---
