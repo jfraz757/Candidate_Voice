@@ -33,7 +33,7 @@ SUPABASE_KEY = "sb_publishable_piPBYVy1yGEj_Iv0RCLtnA_PGzdT1bz"
 ```
 The anon key is intentionally public — scoped by RLS policies. It is used in all deployed files (index.html, entry.html, submit.html, etc.) for public reads and the Me Too upvote, which since December 2026 calls the `increment_upvotes` RPC instead of PATCHing `reviews` (Section 5).
 
-**Bot protection (December 2026):** Cloudflare Turnstile (widget "Website forms", Managed mode, site key `0x4AAAAAAGkviwfohdcA5q0w`, shared with thepeoplesledger.net) on every public form: the index.html submit modal (`#turnstile-review`), submit.html (`#turnstile-submit`), and the company.html comment form (`#turnstile-comment`). Those three pages' CSPs add `https://challenges.cloudflare.com` to `script-src` and `frame-src`. The token is checked in the browser only; a script posting straight to the REST API still bypasses it until a server-side siteverify check (Edge Function) exists.
+**Bot protection (December 2026):** Cloudflare Turnstile (widget "Website forms", Managed mode, site key `0x4AAAAAAGkviwfohdcA5q0w`, shared with thepeoplesledger.net) on every public form: the index.html submit modal (`#turnstile-review`), submit.html (`#turnstile-submit`), and the company.html comment form (`#turnstile-comment`). Those three pages' CSPs add `https://challenges.cloudflare.com` to `script-src` and `frame-src`. **Verified on the server since 2026-12-07:** reviews go through the `submit_review` function and comments through `submit_company_comment` (`turnstile_server_check.sql`). Each confirms the token with Cloudflare's siteverify from inside Postgres (`http` extension; the widget secret is in Supabase Vault as `turnstile_secret_key`), rejects tokens issued for any other site, and inserts only the form's own columns with `status = 'pending'`. anon and authenticated have **no direct INSERT** on `submissions` or `company_comments`, so skipping the page gets a `401 / 42501`. The entry.html edit form also has a widget (`#turnstile-edit`), so all four public forms carry one. Verified end to end with real browser posts (submission #150, comment #3).
 
 **admin.html uses a two-key pattern (local only — never deployed):**
 ```
@@ -249,14 +249,14 @@ It replaced `check_pending_submissions.ps1` (deleted 2026-11-10), which used the
 The task launches through `pythonw.exe run_hidden.pyw notify_pending.ps1`, which starts PowerShell with no window. The earlier `conhost.exe --headless` launch still flashed a window on Windows 11. `run_hidden.pyw` must stay in the repo, because `install_pending_alert.ps1` needs it.
 
 ### `submissions`
-- **"Public insert submissions"** — INSERT allowed for anon + authenticated, `with_check = true` — covers submit.html and the index.html modal
+- **"Public insert submissions"** — INSERT allowed for anon + authenticated, `with_check = true`. **Inert since 2026-12-07:** the INSERT grant was revoked from both roles, and all three review forms (submit.html, the index.html modal, the entry.html edit form) go through `submit_review` instead (Section 2).
 - **"Allow select submissions"** — SELECT restricted to `authenticated` role only — admin.html reads the pending queue via service role key
 - **"Allow update submissions"** — UPDATE restricted to `authenticated` role only — admin.html approve/reject workflow writes via service role key
 
 ### `company_comments`
 - **"Public read approved comments"** — SELECT allowed for anon + authenticated where `status = 'approved'` — company.html reads approved comments through this
-- **"Public insert comments"** — INSERT allowed for anon + authenticated, `with_check = true` — covers the "Add a comment" form on company.html
-- No anon SELECT on pending/rejected rows, and no anon UPDATE/DELETE policy at all — admin.html approve/reject uses the service role key, which bypasses RLS. Same pattern as `submissions`: **anon can INSERT but cannot read back**, so the anon insert in company.html uses `Prefer: return=minimal` (do not switch it to `return=representation`, that reintroduces the Section 10 note 16 42501 failure). Do NOT add an anon SELECT policy to expose pending comments — the pending queue is meant to stay admin-only.
+- **"Public insert comments"** — INSERT allowed for anon + authenticated, `with_check = true`. Because the `status` check allows `'approved'`, this let anyone POST an already-approved comment straight onto the live site. **Closed 2026-12-07:** the INSERT grant was revoked from both roles, and company.html goes through `submit_company_comment`, which forces `status = 'pending'`.
+- No anon SELECT on pending/rejected rows, and no anon UPDATE/DELETE policy at all — admin.html approve/reject uses the service role key, which bypasses RLS. Same pattern as `submissions`: **anon could INSERT but not read back** (until December 2026, when inserts moved behind `submit_company_comment` and the INSERT grant was revoked), so the anon insert in company.html uses `Prefer: return=minimal` (do not switch it to `return=representation`, that reintroduces the Section 10 note 16 42501 failure). Do NOT add an anon SELECT policy to expose pending comments — the pending queue is meant to stay admin-only.
 
 **Critical:** admin.html uses the service role key (`SUPABASE_ADMIN_KEY`) for all fetch calls, which bypasses RLS entirely. The RLS policies above govern only what the public anon key can do. If you tighten or change any policy, test the public submission form (anon key path) AND the admin workflow (service role path) separately. A 401 on admin reads almost always means the service role key is wrong or missing in admin.html — not an RLS issue.
 
@@ -291,7 +291,7 @@ where polrelid = 'public.submissions'::regclass;   -- swap to 'public.reviews' f
 ```
 User fills form (index.html modal OR submit.html)
         ↓
-POST to /rest/v1/submissions  (status: "pending")
+POST to /rest/v1/rpc/submit_review  (Turnstile verified with Cloudflare, then inserted as pending)
         ↓
 Joe logs into admin.html locally
         ↓
@@ -321,7 +321,7 @@ Review appears on live site
 ```
 Visitor fills "Add a comment" form on company.html
         ↓
-POST to /rest/v1/company_comments  (status: "pending", anon key, return=minimal)
+POST to /rest/v1/rpc/submit_company_comment  (Turnstile verified, status forced to pending)
         ↓
 Joe logs into admin.html locally → Comments tab
         ↓
@@ -362,7 +362,7 @@ No edit/update branching, no second table, no score recalc — comments are one 
 ### submit.html
 - Standalone submission form — same fields as the index.html modal
 - Has its own employer autocomplete (fetches from `reviews` where `status = 'approved'`)
-- Posts to `/rest/v1/submissions` with `status: "pending"`
+- Posts to `/rest/v1/rpc/submit_review` (since December 2026; it used to insert into `submissions` directly)
 - **Referral question (added July 2026):** "Did you have a referral or reference when applying?" — Skip/Yes/No select (`id="referral"`), full-width row at the bottom of the Application Details grid, maps to `had_referral`. Same question exists on the index.html modal (`sub-referral`) and the entry.html edit modal (`edit-referral`). See Section 10, note 20.
 - Had a **critical bug (fixed June 2026):** duplicate `const SUPABASE_KEY` declaration in the same script block caused a silent SyntaxError that killed the entire script (no autocomplete, no submit). Fixed by removing the duplicate declaration.
 - Honeypot field: `company_confirm`

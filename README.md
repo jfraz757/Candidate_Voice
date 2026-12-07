@@ -161,7 +161,7 @@ Every commit and push is scanned by the local secret-guard hooks; a blocked comm
 - "Me Too" upvotes go through a server-side function that adds exactly one per call; the public key cannot set vote counts directly
 - `admin.html` is excluded from the repo and never deployed
 - Every deployed page has a Content-Security-Policy limiting where scripts, images and data can load from
-- Cloudflare Turnstile and honeypot fields provide bot protection on the submission forms (Turnstile is checked in the browser only)
+- Cloudflare Turnstile and honeypot fields protect every form. Turnstile tokens are verified on the server by database functions, and the public key has no direct insert access, so bots that skip the page are refused.
 - Local secret-guard git hooks block any commit or push that contains a key
 - Cloudflare Proxied mode provides additional DDoS and bot mitigation at the DNS layer
 

@@ -151,6 +151,7 @@ select
 
 
 -- ─── STEP 2: run only AFTER all four forms use the functions and real test posts work ───
+-- (Steps 1 and 2 applied 2026-12-07; direct POSTs to both tables now return 401 / 42501.)
 -- Closes the direct routes, so every submission and comment must pass Turnstile on the server
 -- (and nobody can post an already-approved comment).
 --
