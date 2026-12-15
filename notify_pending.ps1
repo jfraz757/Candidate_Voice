@@ -15,12 +15,20 @@ Reads SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY from .env, like backup_supabase
 admin_server.py. The anon key cannot read pending submissions (no anon SELECT policy) --
 which is why the old anon-key check_pending_submissions.ps1 was replaced by this.
 
+-Remind is run by the "CandidateVoice Pending Reminder" task when you log on or unlock the PC.
+It shows one summary of everything still pending, including items already announced, and
+stays silent if the queue is empty. It exists because the 10-minute run also fires while the PC
+sits in Modern Standby with the screen off: the one-time alert lands on a dark screen, goes
+quietly to the notification center, and expires there (this is how five reviews went unseen
+on 2026-12-10).
+
 Failures are appended to backups/notify_pending.log; nothing is shown on screen for them.
 
     powershell -ExecutionPolicy Bypass -File notify_pending.ps1          # normal run
+    powershell -ExecutionPolicy Bypass -File notify_pending.ps1 -Remind  # summary of all pending
     powershell -ExecutionPolicy Bypass -File notify_pending.ps1 -Test    # show a sample notification
 #>
-param([switch]$Test)
+param([switch]$Test, [switch]$Remind)
 
 $ErrorActionPreference = 'Stop'
 
@@ -125,7 +133,16 @@ try {
 
     $fresh = @($pending | Where-Object { $announced -notcontains $_.key })
 
-    if ($fresh.Count -gt 0) {
+    if ($Remind) {
+        # Everything still pending, announced or not. Marking it all announced below keeps the
+        # next 10-minute run from repeating what this one just said.
+        if ($pending.Count -gt 0) {
+            $names = ($pending | ForEach-Object { if ($_.name) { $_.name } else { '(no name)' } }) -join ', '
+            $title = if ($pending.Count -eq 1) { "Still pending: 1 $($pending[0].kind)" } else { "Still pending: $($pending.Count) submissions" }
+            Show-Toast $title "$names`nClick to review."
+        }
+    }
+    elseif ($fresh.Count -gt 0) {
         $names = ($fresh | ForEach-Object { if ($_.name) { $_.name } else { '(no name)' } }) -join ', '
         if ($fresh.Count -eq 1) {
             $title = "New $($fresh[0].kind): $names"
