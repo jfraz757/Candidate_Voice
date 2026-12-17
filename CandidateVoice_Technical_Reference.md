@@ -83,6 +83,7 @@ Candidate_Voice/
 │   ├── Logo_w_name.png
 │   └── Logo_w_o_Name.png
 ├── add_referral_column.sql  # One-time migration: had_referral column on submissions + reviews (run July 2026)
+├── add_heard_about_column.sql  # One-time migration: heard_about on submissions + submit_review RPC update (December 2026)
 ├── atomic_upvote_rpc.sql    # increment_upvotes(bigint) RPC for Me Too + REVOKE of anon's upvotes UPDATE (both applied 2026-12-07)
 ├── restrict_anon_update_reviews.sql  # Column-scoped anon UPDATE grant (applied 2026-11-10; superseded 2026-12-07 by the REVOKE above)
 ├── turnstile_server_check.sql  # Server-side Turnstile functions + revoked direct inserts (applied 2026-12-07)
@@ -162,6 +163,7 @@ This is what the site displays. Only `status = 'approved'` rows are shown public
 | essay_responses | text | |
 | resume_reentry | text | |
 | had_referral | text | yes / no (added July 2026) |
+| heard_about | text | How the submitter found the site, free text, max 100 chars (added December 2026). Submissions only, never copied to reviews. See Section 10, note 26 |
 | review_general | text | |
 | review_best | text | |
 | review_worst | text | |
@@ -523,6 +525,8 @@ Bands: Poor < 25% · Fair 25–49% · Good 50–74% · Excellent 75%+
 25. **The 1,000-row cap (fixed December 2026, before it bit).** PostgREST returns at most 1,000 rows per request. The employer autocomplete (index.html, submit.html), the industry pill counts (index.html) and the leaderboard each read reviews in one request; the leaderboard even asked for `limit=1000` explicitly. Past 1,000 approved reviews (604 at the time), employers would have silently vanished from search and the rankings would have ignored older reviews. Each of those pages now has a `fetchAllRows()` helper that pages through `limit=1000&offset=N` (ordered by id) until a short page. `generate-employer-pages.js` already paged. Any new query that reads all reviews must use the helper.
 
 24. **Security pass (December 2026).** Turnstile on the index.html modal and company.html comment form (Section 2); Me Too moved to the `increment_upvotes` RPC (Section 5), and anon's direct UPDATE on `reviews` was revoked the same day; copyright updated to 2026 on every page and in `generate-employer-pages.js` (the employer pages pick it up on the next regenerate). Every repo on the PC now has secret-guard `pre-commit`/`pre-push` hooks that refuse commits and pushes containing keys, and Claude Code is blocked from bypassing them. A full-history scan of this repo came back clean.
+
+26. **`heard_about` field (December 2026).** Optional "How did you hear about CandidateVoice?" free-text box (`maxlength="100"`; it started as a dropdown and was switched to typed answers the same day, so people can name the exact post, group or person), just above the email field on submit.html (`id="heard-about"`) and the index.html modal (`id="sub-heard-about"`). Not on the entry.html edit modal, because an update comes from someone who already found the site. Added because new reviews arrived while no social posting was happening, and the referrer in analytics can't be tied to a submission (in-app browsers often strip it). Unlike `had_referral`, it lives on `submissions` only and is **not** copied to `reviews`: it describes the submitter, not the employer, and `reviews` is publicly readable. So admin.html only needs it as a "Heard via" field tag; the approve INSERT and edit PATCH lists stay unchanged. `add_heard_about_column.sql` adds the column and redefines `submit_review` with it in the explicit column list (trimmed and capped at 100 chars server-side). **Any future submission field must be added to that RPC's column list too**, or it is silently dropped, since the function inserts only the columns it names. Unlike the old direct-insert days, the pages can deploy before the SQL runs: `jsonb_populate_record` ignores keys that aren't columns. To read them: `select created_at::date, employer_name, heard_about from submissions where heard_about is not null order by created_at desc limit 50;`
 
 ---
 

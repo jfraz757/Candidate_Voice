@@ -524,6 +524,11 @@
       <hr class="section-divider" />
 
       <div class="form-group">
+        <label>How did you hear about CandidateVoice? (Optional)</label>
+        <input type="text" id="heard-about" maxlength="100" placeholder="e.g. a Reddit thread, a friend, LinkedIn" />
+      </div>
+
+      <div class="form-group">
         <label>Your Email (Optional)</label>
         <input type="email" id="email" placeholder="Used only to allow future updates — never displayed publicly" />
         <div class="hint">We don't store your email publicly and will never contact you for marketing purposes.</div>
@@ -880,6 +885,7 @@
           resume_reentry:        document.getElementById("reentry").value || null,
           interview_invite:      document.getElementById("interview-invite").value || null,
           had_referral:          document.getElementById("referral").value || null,
+          heard_about:           document.getElementById("heard-about").value.trim() || null,
           review_general:        document.getElementById("review").value.trim() || null,
           review_best:           document.getElementById("best").value.trim() || null,
           review_worst:          document.getElementById("worst").value.trim() || null,

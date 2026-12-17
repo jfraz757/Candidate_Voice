@@ -1154,6 +1154,10 @@
         </div>
       </div>
       <div class="form-group">
+        <label>How did you hear about CandidateVoice? (Optional)</label>
+        <input type="text" id="sub-heard-about" maxlength="100" placeholder="e.g. a Reddit thread, a friend, LinkedIn" />
+      </div>
+      <div class="form-group">
         <label>Your Email (Optional — for update access only)</label>
         <input type="email" id="sub-email" placeholder="Never displayed publicly" />
       </div>
@@ -1801,6 +1805,7 @@
           essay_responses:       document.getElementById("sub-essay").value || null,
           resume_reentry:        document.getElementById("sub-reentry").value || null,
           had_referral:          document.getElementById("sub-referral").value || null,
+          heard_about:           document.getElementById("sub-heard-about").value.trim() || null,
           review_general:        document.getElementById("sub-review").value.trim() || null,
           review_best:           document.getElementById("sub-best").value.trim() || null,
           review_worst:          document.getElementById("sub-worst").value.trim() || null,

@@ -92,20 +92,21 @@ begin
 
   perform public.verify_turnstile(turnstile_token);
 
-  -- Explicit column list: exactly what the three review forms collect. status is forced to
+  -- Explicit column list: exactly what the three review forms collect (heard_about added
+  -- December 2026 by add_heard_about_column.sql; run that first on a fresh database). status is forced to
   -- pending; update_notes carries "Update to review ID {id}" from the entry.html edit form.
   insert into public.submissions (
     employer_name, employer_website, position_applied, date_applied, date_rejected,
     ghosted_status, industry, when_ghosted, interview_invite, interview_rounds,
     salary_disclosed, cover_letter_required, take_home_assignment, essay_responses,
-    resume_reentry, had_referral, review_general, review_best, review_worst,
+    resume_reentry, had_referral, heard_about, review_general, review_best, review_worst,
     submitter_email, update_notes, status)
   values (
     r.employer_name, r.employer_website, r.position_applied, r.date_applied, r.date_rejected,
     r.ghosted_status, r.industry, r.when_ghosted, r.interview_invite, r.interview_rounds,
     r.salary_disclosed, r.cover_letter_required, r.take_home_assignment, r.essay_responses,
-    r.resume_reentry, r.had_referral, r.review_general, r.review_best, r.review_worst,
-    r.submitter_email, r.update_notes, 'pending');
+    r.resume_reentry, r.had_referral, left(nullif(btrim(r.heard_about), ''), 100), r.review_general, r.review_best,
+    r.review_worst, r.submitter_email, r.update_notes, 'pending');
 end;
 $$;
 
