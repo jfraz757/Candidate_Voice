@@ -17,6 +17,9 @@ Each launch makes a random token that is written into the served page and requir
 every forwarded call. Other websites open in the same browser can send requests to
 localhost but cannot read the page, so they never learn the token. The Host check blocks
 DNS-rebinding tricks that would otherwise let a website pose as localhost.
+
+Two minutes after the last change to a review, and once shortly after starting, it rebuilds the
+static employer pages (rebuild_employer_pages.py). The page shows the result from /pages-status.
 """
 
 import http.server
@@ -28,6 +31,8 @@ import urllib.error
 import urllib.request
 import webbrowser
 from pathlib import Path
+
+import rebuild_employer_pages
 
 BASE_DIR = Path(__file__).parent
 ENV_FILE = BASE_DIR / ".env"
@@ -41,6 +46,9 @@ STATIC = {"/admin_sw.js": "admin_sw.js", "/manifest.json": "manifest.json"}
 ASSET_TYPES = {".png", ".ico", ".svg", ".jpg", ".jpeg", ".webp"}
 FORWARD_HEADERS = ("Content-Type", "Prefer", "Accept", "Range")
 RETURN_HEADERS = ("Content-Type", "Content-Range", "Preference-Applied")
+REBUILD_QUIET_SECONDS = 120   # wait this long after the last review change
+REBUILD_STARTUP_SECONDS = 60
+page_rebuilds = rebuild_employer_pages.Scheduler()
 
 
 def read_env():
@@ -94,6 +102,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
         elif path == "/admin.html":
             html = (BASE_DIR / "admin.html").read_text(encoding="utf-8")
             self._send(200, html.replace("__ADMIN_TOKEN__", TOKEN).encode("utf-8"), "text/html; charset=utf-8")
+        elif path == "/pages-status":
+            f = rebuild_employer_pages.STATUS_FILE
+            self._send(200, f.read_bytes() if f.exists() else b"{}", "application/json")
         elif path in STATIC:
             name = STATIC[path]
             ctype = "application/javascript" if name.endswith(".js") else "application/manifest+json"
@@ -143,6 +154,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
             self.send_error(502, f"Could not reach Supabase: {e.reason}")
             return
 
+        if self.command != "GET" and status < 300 and self.path.split("?", 1)[0] == "/rest/v1/reviews":
+            page_rebuilds.after(REBUILD_QUIET_SECONDS)
+
         self.send_response(status)
         for h in RETURN_HEADERS:
             if resp_headers.get(h):
@@ -175,6 +189,7 @@ def main():
         if open_browser:
             webbrowser.open(ADMIN_URL)
         return
+    page_rebuilds.after(REBUILD_STARTUP_SECONDS)
     print(f"CandidateVoice admin: {ADMIN_URL}  (Ctrl+C to stop)")
     if open_browser:
         webbrowser.open(ADMIN_URL)

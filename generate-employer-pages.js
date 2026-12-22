@@ -10,7 +10,7 @@
 //   4. Writes /employers/index.html listing every employer by industry
 //   5. Writes /employers/sitemap.xml listing the main pages and every employer page
 //
-// After running: git add employers/ && git commit -m "Regenerate employer pages" && git push
+// Normally run by rebuild_employer_pages.py, which also handles publishing.
 
 const fs = require("fs");
 const path = require("path");
