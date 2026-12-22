@@ -129,7 +129,7 @@ No build step required. Clone the repo and serve it over HTTP:
 ```bash
 git clone https://github.com/jfraz757/Candidate_Voice.git
 cd Candidate_Voice
-python -m http.server 8080
+python -m http.server 8080 --bind 127.0.0.1
 ```
 
 Then open `http://localhost:8080` in your browser.

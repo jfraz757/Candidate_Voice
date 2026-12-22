@@ -50,6 +50,9 @@ SOURCES = [
     Path(r"C:\Users\jfraz\The_Peoples_Ledger"),
     # Social media images and video, moved out of the Candidate_Voice repo 2026-12-07.
     Path(r"C:\Users\jfraz\CandidateVoice_Marketing"),
+    # These sit directly under C:\, where Windows File History (user folders only) never looks.
+    Path(r"C:\Wedding_2027"),
+    Path(r"C:\Rental_Property"),
 ]
 
 # robocopy returns a bitmask, not a plain status. 0=nothing to do, 1=copied, 2=extra files

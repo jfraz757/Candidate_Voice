@@ -603,7 +603,7 @@ Score badge colors:
 2. Open Git Bash, navigate to the repo root (`cd ~/Candidate_Voice`)
 3. Start the local server:
    ```bash
-   python -m http.server 8080
+   python -m http.server 8080 --bind 127.0.0.1
    ```
 4. Open your browser to `http://localhost:8080/[changed-file].html`
 5. Verify the change looks correct at full desktop width
@@ -660,7 +660,7 @@ The version on GitHub is the source of truth. If your local copy and the repo di
 
 Before editing any file, confirm:
 
-- [ ] **Local test completed** — ran `python -m http.server 8080`, verified visually at desktop and mobile width, no console errors
+- [ ] **Local test completed** — ran `python -m http.server 8080 --bind 127.0.0.1`, verified visually at desktop and mobile width, no console errors
 - [ ] Which table does this feature read from / write to? (`reviews` = public approved, `submissions` = pending moderation queue)
 - [ ] Does the change affect the submission flow? Test both index.html modal AND submit.html
 - [ ] Does the change affect the admin approval flow? Test approve, reject, and edit-approval paths
